@@ -147,7 +147,7 @@ pub fn activity_bar(app: &mut App, ui: &mut Ui, intents: &mut Vec<Intent>) {
         }
         if activity(ui, icons::ROBOT, "omniTerm Agent", app.agent_visible).clicked() { intents.push(Intent::Action(Action::ToggleAgent)); }
         if activity(ui, icons::STACK, "监控面板", app.monitor_visible).clicked() { app.monitor_visible = !app.monitor_visible; }
-        if activity(ui, icons::CPU, "进程监视器", app.processes.open).clicked() { app.open_processes(); }
+        if activity(ui, icons::CPU, "系统诊断 · CPU / 内存 / 进程 / 线程", app.processes.open).clicked() { app.open_processes(); }
         ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
             ui.add_space(6.0);
             if activity(ui, icons::GEAR_SIX, "设置", false).clicked() { intents.push(Intent::Action(Action::Settings)); }

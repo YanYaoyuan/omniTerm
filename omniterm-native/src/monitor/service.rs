@@ -194,6 +194,11 @@ impl Service {
         Arc::new(Self { host, remotes, monitors: Mutex::default(), operations: Mutex::default(), alerts: Mutex::default(), wake: Arc::new(wake) })
     }
 
+    /// The frame loop needs pending IDs, not copies of every monitor's history.
+    pub fn pending_ids(&self) -> Vec<String> {
+        lock(&self.monitors).iter().filter(|monitor| monitor.status == Status::Pending).map(|monitor| monitor.id.clone()).collect()
+    }
+
     pub fn list(&self) -> Vec<Monitor> {
         lock(&self.monitors).clone()
     }

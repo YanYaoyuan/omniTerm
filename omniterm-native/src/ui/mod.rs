@@ -16,6 +16,7 @@ mod dock;
 mod monitor_view;
 mod opening;
 mod process_window;
+mod monitor_charts;
 mod palette;
 mod remote_panel;
 pub mod shortcuts;
@@ -1297,7 +1298,7 @@ impl eframe::App for App {
             chrome::status_bar(self, ui, &mut intents);
         }
         // A proposal waits on a person, so it must not sit in a hidden panel.
-        let pending: Vec<String> = self.monitors.list().into_iter().filter(|monitor| monitor.status == crate::monitor::service::Status::Pending).map(|monitor| monitor.id).collect();
+        let pending: Vec<String> = self.monitors.pending_ids();
         if pending.iter().any(|id| !self.pending_seen.contains(id)) {
             self.monitor_visible = true;
             self.pending_seen.extend(pending);
@@ -1313,11 +1314,11 @@ impl eframe::App for App {
         }
         dialogs::show(self, &ctx, &mut intents);
         palette::show(self, &ctx, &mut intents);
-        let hosts: Vec<(String, String)> = self.panes.values().filter(|pane| self.remotes.get(pane.id()).is_some()).map(|pane| (pane.id().to_string(), pane.title.clone())).collect();
+        let hosts: Vec<(String, String)> = self.panes.values().filter(|pane| self.remotes.get(pane.id()).is_some_and(|remote| !remote.is_independent())).map(|pane| (pane.id().to_string(), pane.title.clone())).collect();
         let monitors = self.monitors.clone();
         let mut started = None;
-        process_window::show(&mut self.processes, &ctx, &self.remotes, &hosts, |host, pid, command| {
-            let request = serde_json::json!({ "host": host.map(|id| serde_json::json!({ "sessionId": id })).unwrap_or(serde_json::json!("local")), "label": format!("{command} ({pid})"), "target": { "kind": "process", "pid": pid }, "conditions": [], "intervalSeconds": 5, "durationMinutes": 60 });
+        process_window::show(&mut self.processes, &ctx, &self.remotes, &hosts, |host, target, label| {
+            let request = serde_json::json!({ "host": host.map(|id| serde_json::json!({ "sessionId": id })).unwrap_or(serde_json::json!("local")), "label": label, "target": target, "conditions": [], "intervalSeconds": 5, "durationMinutes": 60 });
             started = Some(monitors.propose(&request).map(|monitor| monitor.id));
         });
         match started {

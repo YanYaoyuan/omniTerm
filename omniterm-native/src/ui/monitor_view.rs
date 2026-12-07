@@ -2,12 +2,14 @@
 //! The monitoring panel: monitors, their trends and history, and the form that creates them.
 
 use super::style::{self, icon};
+use super::monitor_charts as charts;
 use super::{App, Intent};
 use crate::icons;
 use crate::monitor::probe::{Platform, Target};
 use crate::monitor::service::{Monitor, Status};
-use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, Align, Layout, RichText, Stroke, Ui};
 use serde_json::{Value, json};
+use std::{sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, PartialEq)]
 pub struct Form {
@@ -96,24 +98,37 @@ pub fn summary(target: &Target) -> String {
     }
 }
 
-const HIDDEN: &[&str] = &["at", "exists", "text", "size", "offset", "nextOffset", "pid", "command", "cpuSeconds"];
+const HIDDEN: &[&str] = &["at", "exists", "text", "size", "offset", "nextOffset", "pid", "command", "cpuSeconds", "startTicks", "sampleUptime", "tid"];
 
 fn metrics(monitor: &Monitor) -> Vec<(String, f64)> {
     let Some(sample) = &monitor.last_sample else { return Vec::new() };
-    sample.iter().filter(|(key, _)| !HIDDEN.contains(&key.as_str())).filter_map(|(key, value)| Some((key.clone(), value.as_f64()?))).collect()
+    sample.iter().filter(|(key, _)| !HIDDEN.contains(&key.as_str())).filter_map(|(key, value)| Some((key.clone(), value.as_f64().filter(|v| v.is_finite())?))).collect()
 }
 
+fn metric_label(key: &str) -> &str {
+    match key { "cpu" => "CPU", "memoryKb" => "RSS", "threads" => "线程", _ => key }
+}
+fn metric_value(key: &str, value: f64) -> String {
+    match key { "cpu" => format!("{value:.1}%"), "memoryKb" => super::remote_panel::format_bytes(value * 1024.0), "threads" => format!("{value:.0}"), _ => format!("{value:.2}") }
+}
 fn sparkline(ui: &mut Ui, monitor: &Monitor, key: &str) {
-    let values: Vec<f64> = monitor.series.iter().filter_map(|sample| sample.get(key)?.as_f64()).collect();
-    if values.len() < 2 {
-        return;
-    }
+    let values: Vec<Option<f64>> = monitor.series.iter().map(|sample| sample.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())).collect();
+    let memory = key == "memoryKb";
+    let values: Vec<Option<f64>> = values.into_iter().map(|v| v.map(|v| if memory { v / 1024.0 } else { v })).collect();
+    let tint = if memory { charts::PURPLE } else if key == "threads" { charts::AMBER } else { charts::CYAN };
+    charts::plot(ui, &values, 64.0, tint, None, if key == "cpu" { "%" } else if memory { " MiB" } else { "" }, &monitor.series.iter().map(|sample| sample.get("at").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0).collect::<Vec<_>>());
     let palette = style::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
-    let (low, high) = values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
-    let span = if high > low { high - low } else { 1.0 };
-    let points: Vec<egui::Pos2> = values.iter().enumerate().map(|(index, value)| egui::pos2(rect.left() + rect.width() * index as f32 / (values.len() - 1) as f32, rect.bottom() - 1.0 - ((value - low) / span) as f32 * (rect.height() - 2.0))).collect();
-    ui.painter().add(egui::Shape::line(points, Stroke::new(1.2, palette.accent())));
+    ui.label(RichText::new(format!("{} · {} 个采样{}", metric_label(key), values.len(), if key == "cpu" { " · 100% = 1核" } else { "" })).size(10.0).color(palette.muted()));
+}
+
+#[derive(Clone)]
+struct ViewCache { at: Instant, list: Arc<Vec<Monitor>> }
+fn snapshot(ui: &Ui, monitors: &crate::monitor::service::Service) -> Arc<Vec<Monitor>> {
+    let id = egui::Id::unique("monitor-series-cache");
+    if let Some(cache) = ui.ctx().data(|data| data.get_temp::<ViewCache>(id)).filter(|cache| cache.at.elapsed() < Duration::from_millis(500)) { return cache.list; }
+    let list = Arc::new(monitors.list());
+    ui.ctx().data_mut(|data| data.insert_temp(id, ViewCache { at: Instant::now(), list: list.clone() }));
+    list
 }
 
 pub fn show(app: &mut App, ui: &mut Ui, intents: &mut Vec<Intent>) {
@@ -127,6 +142,7 @@ pub fn show(app: &mut App, ui: &mut Ui, intents: &mut Vec<Intent>) {
         ui.label(icon(icons::STACK, 17.0).color(palette.accent()));
         ui.label(RichText::new("监控").strong().size(12.5).color(palette.text()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if style::icon_button(ui, icons::CPU, "打开系统诊断：CPU、内存、进程与线程", true).clicked() { app.open_processes(); }
             if style::icon_button(ui, icons::X, "隐藏监控面板", true).clicked() {
                 app.monitor_visible = false;
             }
@@ -140,12 +156,17 @@ pub fn show(app: &mut App, ui: &mut Ui, intents: &mut Vec<Intent>) {
         if app.monitor_form.is_some() {
             form(app, ui, intents);
         }
-        let list = app.monitors.list();
+        let list = snapshot(ui, &app.monitors);
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+        let running = list.iter().filter(|monitor| monitor.status == Status::Running).count();
+        let paused = list.iter().filter(|monitor| monitor.status == Status::Paused).count();
+        ui.horizontal_wrapped(|ui| { ui.label(RichText::new(format!("● {running} 运行中")).size(11.0).color(charts::GREEN)); ui.label(RichText::new(format!("{paused} 已暂停")).size(11.0).color(palette.muted())); });
+        ui.add_space(6.0);
         if list.is_empty() && app.monitor_form.is_none() {
             ui.add(egui::Label::new(RichText::new("直接读取主机上的进程、线程、日志或共享内存，不依赖终端屏幕，也不消耗模型调用。").size(11.0).color(palette.muted())).wrap());
         }
-        for monitor in list {
-            card(app, ui, &monitor, intents);
+        for monitor in list.iter() {
+            card(app, ui, monitor, intents);
             ui.add_space(6.0);
         }
     });
@@ -156,7 +177,8 @@ fn card(app: &App, ui: &mut Ui, monitor: &Monitor, intents: &mut Vec<Intent>) {
     egui::Frame::new().fill(palette.panel_soft).stroke(Stroke::new(1.0, palette.border_strong)).corner_radius(6).inner_margin(8).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(monitor.status.label()).size(10.0).color(palette.accent()));
+                let tint = match monitor.status { Status::Running => charts::GREEN, Status::Pending => charts::AMBER, Status::Failed => palette.danger(), _ => palette.muted() };
+                ui.label(RichText::new(monitor.status.label()).size(10.0).color(tint));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(egui::Label::new(RichText::new(if monitor.label.is_empty() { summary(&monitor.target) } else { monitor.label.clone() }).strong().size(11.5)).truncate());
                 });
@@ -179,8 +201,15 @@ fn card(app: &App, ui: &mut Ui, monitor: &Monitor, intents: &mut Vec<Intent>) {
         if monitor.last_sample.as_ref().and_then(|sample| sample.get("exists")) == Some(&Value::Bool(false)) {
             note(ui, "目标 不存在".into());
         } else if !values.is_empty() {
-            ui.add(egui::Label::new(RichText::new(values.iter().map(|(key, value)| format!("{key} {}", (value * 100.0).round() / 100.0)).collect::<Vec<_>>().join(" · ")).monospace().size(10.5)).wrap());
-            sparkline(ui, monitor, &values[0].0);
+            let id = egui::Id::unique(("monitor-metric", &monitor.id));
+            let mut selected = ui.ctx().data(|data| data.get_temp::<String>(id)).filter(|key| values.iter().any(|(name, _)| name == key)).unwrap_or_else(|| values[0].0.clone());
+            ui.horizontal_wrapped(|ui| {
+                for (key, value) in &values {
+                    if ui.selectable_label(selected == *key, format!("{}  {}", metric_label(key), metric_value(key, *value))).clicked() { selected = key.clone(); }
+                }
+            });
+            ui.ctx().data_mut(|data| data.insert_temp(id, selected.clone()));
+            sparkline(ui, monitor, &selected);
         }
         egui::CollapsingHeader::new(RichText::new(format!("操作记录（{}）", monitor.history.len())).size(10.0)).id_salt(("history", &monitor.id)).show(ui, |ui| {
             for entry in monitor.history.iter().rev().take(12) {
@@ -357,7 +386,7 @@ mod tests {
         for width in [140.0, 180.0, 240.0, 380.0, 860.0] {
             let ctx = egui::Context::default();
             let mut form = Form::default();
-            ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 700.0))), ..Default::default() }, |ui| {
+            ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(width, 700.0))), ..Default::default() }, |ui| {
                 let before = ui.max_rect();
                 timing_fields(ui, &mut form);
                 assert!(ui.min_rect().right() <= before.right() + 0.5, "timing fields exceed {width}px: {:?}", ui.min_rect());
