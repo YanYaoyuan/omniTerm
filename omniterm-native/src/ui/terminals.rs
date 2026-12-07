@@ -22,10 +22,10 @@ use eframe::egui_wgpu;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const TOOLBAR: f32 = 55.0;
-const TABSTRIP: f32 = 41.0;
-const TERMINAL_TOOLBAR: f32 = 34.0;
-const FOOTNOTE: f32 = 28.0;
+const TOOLBAR: f32 = 32.0;
+const TABSTRIP: f32 = 35.0;
+const TERMINAL_TOOLBAR: f32 = 30.0;
+const FOOTNOTE: f32 = 22.0;
 const METRICS: f32 = 32.0;
 const GAP: f32 = 6.0;
 const BLINK: Duration = Duration::from_millis(600);
@@ -42,14 +42,15 @@ pub fn show(app: &mut App, ui: &mut Ui, intents: &mut Vec<Intent>, modal: bool) 
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, palette.panel_soft);
     let mut area = full;
+    let strip = Rect::from_min_size(area.min, Vec2::new(area.width(), TABSTRIP));
+    tab_strip(app, ui, strip, intents);
+    area.min.y += TABSTRIP;
     if !app.focus_mode {
         let toolbar = Rect::from_min_size(area.min, Vec2::new(area.width(), TOOLBAR));
         workspace_toolbar(app, ui, toolbar, intents);
         area.min.y += TOOLBAR;
     }
-    let strip = Rect::from_min_size(area.min, Vec2::new(area.width(), TABSTRIP));
-    tab_strip(app, ui, strip, intents);
-    area.min.y += TABSTRIP;
+
     let bar = Rect::from_min_size(area.min, Vec2::new(area.width(), TERMINAL_TOOLBAR));
     terminal_toolbar(app, ui, bar, intents);
     area.min.y += TERMINAL_TOOLBAR;
@@ -78,13 +79,13 @@ fn workspace_toolbar(app: &App, ui: &mut Ui, rect: Rect, intents: &mut Vec<Inten
     ui.painter().rect_filled(rect, 0.0, palette.panel_soft);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, palette.border));
     let directory = app.focused().map(|pane| pane.cwd().to_string()).unwrap_or_else(|| app.cwd.clone());
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(20.0, 0.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(12.0, 0.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
         ui.label(icon(icons::FOLDER_SIMPLE, 16.0).color(palette.muted()));
         ui.label(RichText::new("工作区").size(12.0).color(palette.muted()));
         ui.label(icon(icons::CARET_RIGHT, 12.0).color(palette.faint()));
         ui.add(egui::Label::new(RichText::new(path_label(&directory, &app.home)).size(12.0).strong().color(palette.text())).truncate()).on_hover_text(&directory);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if style::secondary_button(ui, &format!("{}  打开文件夹", icons::FOLDER_OPEN)).clicked() {
+            if style::ghost_button(ui, &format!("{}  打开文件夹", icons::FOLDER_OPEN)).clicked() {
                 intents.push(Intent::ChooseDirectory);
             }
         });
@@ -110,14 +111,14 @@ fn tab_strip(app: &mut App, ui: &mut Ui, rect: Rect, intents: &mut Vec<Intent>) 
         let response = ui.interact(cell, id, Sense::click_and_drag());
         if active {
             ui.painter().rect_filled(cell, 0.0, if palette.panel_bg == Color32::TRANSPARENT { alpha(palette.tokens.ink, 0.07) } else { palette.panel_bg });
-            ui.painter().hline(cell.x_range(), cell.bottom() - 1.0, Stroke::new(2.0, palette.accent()));
+            ui.painter().hline(cell.x_range(), cell.top() + 1.0, Stroke::new(2.0, palette.accent()));
         } else if response.hovered() {
             ui.painter().rect_filled(cell, 0.0, alpha(palette.tokens.ink, 0.03));
         }
         if dragged == Some(tab.id) {
             ui.painter().rect_filled(cell, 0.0, alpha(palette.tokens.bg, 0.5));
         }
-        ui.painter().vline(cell.right() - 0.5, cell.y_range().shrink(10.0), Stroke::new(1.0, palette.border));
+        ui.painter().vline(cell.right() - 0.5, cell.y_range(), Stroke::new(1.0, palette.border));
         let focus = app.panes.get(&tab.focus);
         let kind = focus.map(|pane| pane.session.kind).unwrap_or(Kind::Shell);
         let color = if active { palette.text_soft() } else { palette.muted() };
@@ -419,7 +420,7 @@ fn stack(app: &mut App, ui: &mut Ui, area: Rect, intents: &mut Vec<Intent>, moda
 /// A terminal docked on a window edge, drawn and driven like any pane.
 pub fn docked(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, intents: &mut Vec<Intent>) {
     let focused = app.docked_focus.as_deref() == Some(id);
-    let modal = app.dialog.is_some() || app.palette.is_some();
+    let modal = app.dialog.is_some() || app.palette.is_some() || app.easter_eggs.blocking();
     let uploads = app.frame_uploads.clone();
     pane(app, ui, id, rect.shrink(3.0), focused, true, &uploads, intents, modal);
 }
@@ -461,6 +462,16 @@ fn drag_divider(ui: &mut Ui, area: Rect, tab: u64, divider: Divider, intents: &m
     }
 }
 
+// egui treats Space/Enter on a focused clickable widget as a synthetic click.
+// Those keys belong to the PTY: requesting the same focus again interrupts IME
+// and makes Fcitx 4 reset to English. Only a real pointer gesture may focus it,
+// and an already focused pane must keep its existing input-method context.
+fn terminal_pointer_focus(response: &egui::Response) -> bool {
+    let pointer = response.clicked_by(PointerButton::Primary) || response.drag_started() || response.secondary_clicked();
+    if pointer && !response.has_focus() { response.request_focus(); }
+    pointer
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pane(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, focused: bool, many: bool, uploads: &Arc<Mutex<Vec<Upload>>>, intents: &mut Vec<Intent>, modal: bool) {
     let palette = style::palette(ui);
@@ -487,17 +498,14 @@ fn pane(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, focused: bool, many: b
     let modifiers = ui.input(|input| input.modifiers);
     // Programs that track the mouse get it, unless Shift is held to select instead.
     let reporting = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift && running;
-    if response.clicked() || response.drag_started() || response.secondary_clicked() {
-        if !focused {
-            intents.push(Intent::Focus(id.to_string()));
-        }
-        response.request_focus();
+    if terminal_pointer_focus(&response) && !focused {
+        intents.push(Intent::Focus(id.to_string()));
     }
     if reporting {
         mouse(app, ui, &response, id, mode, cell_at, modifiers);
     } else {
         let command = if app.mac { modifiers.mac_cmd } else { modifiers.ctrl };
-        if response.clicked() && command
+        if response.clicked_by(PointerButton::Primary) && command
             && let Some(position) = response.interact_pointer_pos()
         {
             let (column, row, _) = cell_at(position);
@@ -534,7 +542,7 @@ fn pane(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, focused: bool, many: b
             } else if position.y > rect.bottom() {
                 terminal.scroll(-1);
             }
-        } else if response.clicked() {
+        } else if response.clicked_by(PointerButton::Primary) {
             terminal.clear_selection();
         }
         if response.drag_stopped() && app.selecting.as_deref() == Some(id) {
@@ -775,5 +783,51 @@ fn type_keys(app: &mut App, ui: &Ui) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod ime_tests {
+    use super::*;
+
+    fn draw(ctx: &egui::Context, events: Vec<Event>, initial_focus: bool) -> egui::FullOutput {
+        ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 240.0))), events, focused: true, ..Default::default() }, |ui| {
+            let id = Id::unique("ime-terminal");
+            if initial_focus { ui.memory_mut(|memory| memory.request_focus(id)); }
+            let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(380.0, 220.0));
+            let response = ui.interact(rect, id, Sense::click_and_drag());
+            terminal_pointer_focus(&response);
+            if response.has_focus() {
+                ui.ctx().output_mut(|output| output.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Terminal, rect, cursor_rect: Rect::from_min_size(rect.min, Vec2::new(1.0, 18.0)), should_interrupt_composition: false }));
+            }
+        })
+    }
+
+    #[test]
+    fn space_enter_and_repeats_preserve_the_terminal_ime_context() {
+        let ctx = egui::Context::default();
+        draw(&ctx, Vec::new(), true).drop_without_applying_deltas();
+        for key in [Key::Space, Key::Enter] {
+            for repeat in [false, true] {
+                let event = Event::Key { key, physical_key: Some(key), pressed: true, repeat, modifiers: Modifiers::NONE };
+                let output = draw(&ctx, vec![event], false);
+                let ime = output.platform_output.ime.as_ref().expect("terminal lost IME focus");
+                assert!(!ime.should_interrupt_composition, "{key:?}, repeat={repeat}: synthetic click reset IME");
+                output.drop_without_applying_deltas();
+                draw(&ctx, vec![Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers: Modifiers::NONE }], false).drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
+    fn pointer_still_focuses_a_terminal_after_another_widget() {
+        let ctx = egui::Context::default();
+        draw(&ctx, Vec::new(), true).drop_without_applying_deltas();
+        ctx.memory_mut(|memory| memory.request_focus(Id::unique("other-editor")));
+        let pos = Pos2::new(100.0, 100.0);
+        draw(&ctx, vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], false).drop_without_applying_deltas();
+        let output = draw(&ctx, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], false);
+        assert!(output.platform_output.ime.is_some(), "click did not restore terminal input");
+        output.drop_without_applying_deltas();
     }
 }

@@ -1,6 +1,6 @@
 # omniTerm CLI
 
-A command launcher and external-agent interface for omniTerm. `session` controls terminals already open in the **native desktop app**; the other commands launch Codex Agent, local shells, SSH, forwarding, SFTP, and serial consoles in your existing terminal.
+A command launcher and external-agent interface for omniTerm. `session` controls terminals already open in the **native desktop app**, `files` operates its SFTP pages, and `ros` reads ROS 2 diagnostics on local/shared SSH hosts. Launcher commands open Codex Agent, local shells, SSH, forwarding, SFTP, and serial consoles in your existing terminal.
 
 ## 操作窗口里已经连接的资产（PR21 原生版）
 
@@ -51,9 +51,30 @@ CLI 退出码：`0` 成功/读/发送成功，`1` 错误或被阻止/取消，`2
 
 接入通道只监听 `127.0.0.1` 的随机端口，以私有发现文件的随机 token 认证。Linux 目录为 `${XDG_CONFIG_HOME:-~/.config}/omniTerm/automation`，macOS 为 `~/Library/Application Support/omniTerm/automation`，Windows 为 `%APPDATA%/omniTerm/automation`。Unix 目录/文件权限为 0700/0600。CLI 不展示 token，并忽略崩溃残留的失效实例；正常关闭删除发现文件。桌面和 CLI 应以同一操作系统用户运行。可同时指定 `OMNITERM_AUTOMATION_DIR` 覆盖目录；设置 `OMNITERM_DISABLE_AUTOMATION=1` 启动桌面可关闭入口。
 
+### ROS 2 机器人诊断
+
+需要包含 ROS 工作台的新原生构建及相同版本 CLI。复用 SSH 终端绑定，不向终端注入按键，也不依赖 shell 就绪集成。
+
+```sh
+omniterm ros hosts
+omniterm session bind SESSION_ID --epoch EPOCH --out robot.json
+omniterm ros inspect --target robot.json --setup /opt/ros/humble/setup.bash --domain 0
+omniterm ros sample --target robot.json --topic /scan --seconds 3 --expected-hz 10 \
+  --request-id scan-check-001 --wait-ms 0
+omniterm ros result scan-check-001 --instance INSTANCE_ID --wait-ms 30000
+# 明确诊断本机时：
+omniterm ros inspect --local
+```
+
+setup 路径属于目标主机，在独立 bash 中 source。未指定时选择继承的 ROS_DISTRO 标准环境或唯一安装的 `/opt/ros` 环境；overlay、多发行版需明确选择。终端临时 export、cwd、容器命名空间不继承，此版不自动进入容器。主机需有 bash/base64/Python 3 和兼容的 rclpy，不自动安装。`--domain` 可覆盖探针 Domain，省略则继承。`--localhost-only` / `--network` 分别覆盖目标端 `ROS_LOCALHOST_ONLY=1/0`，不传则继承；它们与选本机的 `--local` 含义不同。页面可选择“继承发现范围 / 仅本机发现 / 网络发现”。
+
+图谱包含节点、Topic、端点 QoS、观察窗口的诊断和 WARN/ERROR 日志；`sample` 按需观察一个 Topic 2–10 秒，给出接收 Hz、带宽、间隔抖动。`--expected-hz` 使用已知基线，不作为通用默认。结果有截断标志；接收频率不等于发布端丢包率，不测量端到端延迟，不按节点名推测 PID。退出码 0 为完成且可用，1 失败/环境或类型不可用，2 仍运行。每实例最多两个并发探针、64 个保留请求；同 ID 同参数复用保留结果，不同参数拒绝。当前 API 不发布消息、写参数或调用控制服务。
+
+详细边界见 [ROS 工作台设计](../docs/omniterm/design/ros2-workbench.md) 和 [Skill 的 ROS 参考](skills/omniterm-control/references/ros2.md)。
+
 ### 给 Codex / Claude Code 的 skill
 
-分发完整的 [omniterm-control](skills/omniterm-control/SKILL.md) 文件夹，包含 `SKILL.md`、`scripts/omniterm.mjs` 和 `references/`，以保留按需读取的终端/SFTP/恢复说明。可以将整个文件夹放到使用者选择的 skill 目录。入口脚本优先定位随包 CLI，单独复制 skill 时可查找实际安装启动器；无法定位或候选不唯一时设置 `OMNITERM_CLI_ENTRY` 为具体 `bin/omniterm.js`。`node <skill目录>/scripts/omniterm.mjs --locate` 仅定位程序，后续参数原样转交 CLI，保留 JSON 和退出码。运行 CLI 的智能体需与 omniTerm 在同一操作系统中；WSL、容器和远程开发机不能自动共享宿主机的发现文件与本机端口。
+分发完整的 [omniterm-control](skills/omniterm-control/SKILL.md) 文件夹，包含 `SKILL.md`、`scripts/omniterm.mjs` 和 `references/`，以保留按需读取的终端/SFTP/ROS/恢复说明。可以将整个文件夹放到使用者选择的 skill 目录。入口脚本优先定位随包 CLI，单独复制 skill 时可查找实际安装启动器；无法定位或候选不唯一时设置 `OMNITERM_CLI_ENTRY` 为具体 `bin/omniterm.js`。`node <skill目录>/scripts/omniterm.mjs --locate` 仅定位程序，后续参数原样转交 CLI，保留 JSON 和退出码。运行 CLI 的智能体需与 omniTerm 在同一操作系统中；WSL、容器和远程开发机不能自动共享宿主机的发现文件与本机端口。
 
 ## 稳定绑定资产终端和 SFTP 页面
 

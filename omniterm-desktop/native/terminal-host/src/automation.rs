@@ -71,7 +71,7 @@ impl Service {
     fn handle(&self, method: &str, params: Value) -> Result<Value, String> {
         match method {
             "ping" => Ok(
-                json!({"protocol": 1, "pid": std::process::id(), "capabilities": if self.extension.is_some() { vec!["terminal", "files"] } else { vec!["terminal"] }}),
+                json!({"protocol": 1, "pid": std::process::id(), "capabilities": if self.extension.is_some() { vec!["terminal", "files", "ros"] } else { vec!["terminal"] }}),
             ),
             "info" => self.terminal(&params),
             "list" => self.host.handle("workspace.list", json!({})),
@@ -202,8 +202,8 @@ impl Service {
                 }
                 self.result(&call.operation, &call.task)
             }
-            _ if method.starts_with("files.") => self.extension.as_ref().ok_or(
-                "This omniTerm build does not support the files CLI; update and restart the app",
+            _ if method.starts_with("files.") || method.starts_with("ros.") => self.extension.as_ref().ok_or(
+                "This omniTerm build does not support this extension; update and restart the app",
             )?(method, params),
             _ => Err(format!("Unknown external method: {method}")),
         }
@@ -575,6 +575,10 @@ mod tests {
             )["ok"],
             false
         );
+        assert_eq!(fixture.request("wrong", "ros.hosts", json!({}))["ok"], false);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(fixture.call("ros.hosts", json!({}))["received"], "ros.hosts");
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 
     #[cfg(unix)]

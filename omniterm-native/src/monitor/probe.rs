@@ -178,6 +178,18 @@ pub struct State {
     pub mark: Option<String>,
 }
 
+fn linux_cpu_counter(path: &str) -> String {
+    format!(r#"if IFS= read -r stat < "{path}"; then
+rest=${{stat##*) }}
+set -- $rest
+echo startTicks=${{20}}
+hz=$(getconf CLK_TCK)
+if [ "$hz" -gt 0 ] 2>/dev/null; then awk "BEGIN {{ printf \"cpuSeconds=%.9f\\n\", (${{12}} + ${{13}}) / $hz }}"; fi
+if IFS= read -r up < /proc/uptime; then echo sampleUptime=${{up%% *}}; fi
+fi
+"#)
+}
+
 pub fn script(target: &Target, state: &State, platform: Platform) -> Result<String, String> {
     if platform == Platform::Windows {
         return Ok(match target {
@@ -205,9 +217,13 @@ pub fn script(target: &Target, state: &State, platform: Platform) -> Result<Stri
                 Some(pid) => format!("pid={pid}"),
                 None => format!("pid=$(pgrep -x {} 2>/dev/null | head -n 1)", name.as_deref().unwrap_or_default()),
             };
-            format!("export LC_ALL=C\n{find}\nif [ -z \"$pid\" ] || ! kill -0 \"$pid\" 2>/dev/null && ! ps -p \"$pid\" >/dev/null 2>&1; then echo exists=0; exit 0; fi\necho exists=1\necho pid=$pid\nps -p \"$pid\" -o pcpu=,rss=,comm= | head -n 1 | {{ read -r cpu rss comm; echo cpu=$cpu; echo memoryKb=$rss; echo command=$comm; }}\nif [ -r \"/proc/$pid/status\" ]; then echo threads=$(grep \"^Threads:\" \"/proc/$pid/status\" | tr -cd 0-9); fi\n")
+            let counter = if platform == Platform::Linux { linux_cpu_counter("/proc/$pid/stat") } else { String::new() };
+            format!("export LC_ALL=C\n{find}\nif [ -z \"$pid\" ] || ! kill -0 \"$pid\" 2>/dev/null && ! ps -p \"$pid\" >/dev/null 2>&1; then echo exists=0; exit 0; fi\necho exists=1\necho pid=$pid\nps -p \"$pid\" -o pcpu=,rss=,comm= | head -n 1 | {{ read -r cpu rss comm; echo cpu=$cpu; echo memoryKb=$rss; echo command=$comm; }}\nif [ -r \"/proc/$pid/status\" ]; then echo threads=$(grep \"^Threads:\" \"/proc/$pid/status\" | tr -cd 0-9); fi\n{counter}")
         }
-        Target::Thread { pid, tid } => format!("export LC_ALL=C\nif [ ! -d \"/proc/{pid}/task/{tid}\" ]; then echo exists=0; exit 0; fi\necho exists=1\nps -L -p {pid} -o tid=,pcpu= | while read -r id cpu; do if [ \"$id\" = \"{tid}\" ]; then echo cpu=$cpu; fi; done\n"),
+        Target::Thread { pid, tid } => {
+            let counter = linux_cpu_counter(&format!("/proc/{pid}/task/{tid}/stat"));
+            format!("export LC_ALL=C\nif [ ! -r /proc/{pid}/task/{tid}/stat ]; then echo exists=0; exit 0; fi\necho exists=1\necho pid={pid}\necho tid={tid}\n{counter}")
+        },
         // An offset only means something in the file it was taken from. The mark names that
         // file: its inode, which a rename changes, and a checksum of the bytes at its start and
         // before the offset, which also catch a reused inode and a rewrite in place.
@@ -285,13 +301,16 @@ pub fn parse(target: &Target, output: &str) -> Map<String, Value> {
     sample
 }
 
-/// Windows reports CPU as cumulative seconds, so usage is the rate between two samples, in the
-/// same units as ps: 100 means one full core.
+/// Cumulative CPU seconds become interval usage: 100% is one logical core.
+/// Linux uses the host clock, so SSH transport latency does not distort the rate.
 pub fn with_cpu_rate(sample: &mut Map<String, Value>, previous: Option<&Map<String, Value>>, elapsed_seconds: f64) {
-    let (Some(now), Some(before)) = (sample.get("cpuSeconds").and_then(Value::as_f64), previous.and_then(|p| p.get("cpuSeconds")).and_then(Value::as_f64)) else { return };
-    if elapsed_seconds > 0.0 && previous.and_then(|p| p.get("pid")) == sample.get("pid") {
-        sample.insert("cpu".into(), Value::from(((now - before) / elapsed_seconds * 100.0).max(0.0)));
-    }
+    let Some(now) = sample.get("cpuSeconds").and_then(Value::as_f64).filter(|v| v.is_finite()) else { return };
+    sample.remove("cpu"); // No lifetime-average fallback while the interval baseline warms up.
+    let Some(previous) = previous else { return };
+    for identity in ["pid", "tid", "startTicks"] { if previous.get(identity) != sample.get(identity) { return; } }
+    let Some(before) = previous.get("cpuSeconds").and_then(Value::as_f64) else { return };
+    let elapsed = match (sample.get("sampleUptime").and_then(Value::as_f64), previous.get("sampleUptime").and_then(Value::as_f64)) { (Some(now), Some(before)) => now - before, _ => elapsed_seconds };
+    if elapsed.is_finite() && elapsed > 0.0 && now >= before { sample.insert("cpu".into(), Value::from((now - before) / elapsed * 100.0)); }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -513,5 +532,34 @@ mod tests {
         assert_eq!(list[1].command, "Web Content");
         assert_eq!(base64(b"hi!"), "aGkh");
         assert_eq!(base64(b"h"), "aA==");
+    }
+}
+
+#[cfg(test)]
+mod interval_regressions {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn linux_rates_use_host_time_and_reject_reused_processes() {
+        let before=json!({"pid":7,"startTicks":10,"cpuSeconds":1.0,"sampleUptime":10.0}).as_object().unwrap().clone();
+        let mut sample=json!({"pid":7,"startTicks":10,"cpuSeconds":3.0,"sampleUptime":12.0,"cpu":0.01}).as_object().unwrap().clone();
+        with_cpu_rate(&mut sample,Some(&before),100.0);assert_eq!(sample["cpu"],json!(100.0));
+        sample.insert("startTicks".into(),json!(11));with_cpu_rate(&mut sample,Some(&before),2.0);assert!(!sample.contains_key("cpu"));
+    }
+    #[test]
+    fn first_sample_and_rollback_are_unknown_instead_of_lifetime_average() {
+        let mut sample=json!({"cpuSeconds":1.0,"cpu":90.0}).as_object().unwrap().clone();
+        with_cpu_rate(&mut sample,None,2.0);assert!(!sample.contains_key("cpu"));
+        let before=json!({"cpuSeconds":3.0}).as_object().unwrap().clone();with_cpu_rate(&mut sample,Some(&before),2.0);assert!(!sample.contains_key("cpu"));
+    }
+    #[cfg(target_os="linux")]
+    #[test]
+    fn linux_process_and_thread_monitor_scripts_collect_counters() {
+        let pid=std::process::id() as u64;
+        for target in [Target::Process{pid:Some(pid),name:None},Target::Thread{pid,tid:pid}] {
+            let command=script(&target,&State::default(),Platform::Linux).unwrap();assert!(!command.contains('\''));
+            let sample=parse(&target,&run_local(&command).unwrap());
+            assert!(sample.contains_key("cpuSeconds"),"{sample:?}");assert!(sample.contains_key("startTicks"));assert!(sample.contains_key("sampleUptime"));
+        }
     }
 }

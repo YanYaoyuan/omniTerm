@@ -1,6 +1,6 @@
 ---
 name: omniterm-control
-description: 操作 omniTerm 原生桌面中已连接的资产终端或 SFTP 页面；适用于让 Codex、Claude Code 复用现有登录连接执行命令、获取输出和管理远端文件的任务。
+description: 操作 omniTerm 原生桌面中已连接的资产终端、SFTP 页面和 ROS 2 诊断；适用于让 Codex、Claude Code 复用现有登录连接执行命令、获取结果、管理远端文件或检查机器人数据链路的任务。
 ---
 
 # 控制已连接的 omniTerm 资产
@@ -15,6 +15,7 @@ description: 操作 omniTerm 原生桌面中已连接的资产终端或 SFTP 页
 
 - 资产终端的绑定、就绪准备、执行、读取与交互：[references/terminal.md](references/terminal.md)。
 - SFTP 页面的绑定、浏览、文件变更与传输：[references/sftp.md](references/sftp.md)。
+- ROS 2 环境、节点/Topic 图谱、QoS、诊断及接收频率：[references/ros2.md](references/ros2.md)。
 - 无实例、旧绑定、超时/未知结果或中断恢复：[references/recovery.md](references/recovery.md)。
 
 ## 执行约束
