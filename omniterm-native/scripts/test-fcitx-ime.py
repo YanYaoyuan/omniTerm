@@ -70,6 +70,7 @@ def main():
             processes.append(app)
             display = d = desktop.Desktop(env)
             window = desktop.until(lambda: d.window('omniTerm'), 'Native window did not start', 30)
+            desktop.until(lambda: d.viewable(window), 'Native window did not map', 30)
             d.focus(window)
             x, y, _, _ = d.geometry(window)
             d.click(x+450, y+300)
