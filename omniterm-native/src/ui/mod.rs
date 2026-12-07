@@ -16,6 +16,7 @@ mod dock;
 mod monitor_view;
 mod opening;
 mod process_window;
+mod ros_window;
 mod monitor_charts;
 mod palette;
 mod remote_panel;
@@ -161,6 +162,7 @@ pub enum Intent {
     MovePane { id: String, target: Option<(String, crate::layout::Direction)> },
     DockPane { id: String, edge: dock::Edge },
     OpenProcesses,
+    OpenRos,
     OpenPlayroom,
     /// Types the readiness marks script into a terminal; the user submits it with Enter.
     StageIntegration(String),
@@ -210,6 +212,8 @@ pub struct App {
     monitor_form: Option<monitor_view::Form>,
     pending_seen: HashSet<String>,
     processes: process_window::ProcessWindow,
+    ros: Arc<crate::ros::Service>,
+    ros_window: ros_window::Window,
     dock: dock::Dock,
     dragging_panel: Option<dock::Panel>,
     dragging_pane: Option<String>,
@@ -270,7 +274,11 @@ impl App {
         let context = cc.egui_ctx.clone();
         let remotes = Arc::new(crate::remote::manager::Manager::new(move || context.request_repaint()));
         let files = crate::automation::Files::new(backend.host().clone(), remotes.clone());
-        backend.start_automation(Arc::new(move |method, params| files.handle(method, params)));
+        let ros = crate::ros::Service::new(backend.host().clone(), remotes.clone());
+        let external_ros = ros.clone();
+        backend.start_automation(Arc::new(move |method, params| {
+            if method.starts_with("ros.") { external_ros.handle(method, params) } else { files.handle(method, params) }
+        }));
         let context = cc.egui_ctx.clone();
         let agent = crate::agent::service::Service::new(backend.host().clone(), paths::file("agent-home"), move || context.request_repaint());
         let context = cc.egui_ctx.clone();
@@ -321,6 +329,8 @@ impl App {
             monitor_form: None,
             pending_seen: HashSet::new(),
             processes: process_window::ProcessWindow::default(),
+            ros,
+            ros_window: ros_window::Window::default(),
             dock: ui_state.dock.clone().unwrap_or_default(),
             dragging_panel: None,
             dragging_pane: None,
@@ -977,6 +987,7 @@ impl App {
             Intent::Window(command) => ctx.send_viewport_cmd(command),
             Intent::SetTheme(id) => self.settings.theme = id.to_string(),
             Intent::OpenProcesses => self.open_processes(),
+            Intent::OpenRos => self.open_ros(),
             Intent::OpenPlayroom => self.easter_eggs.reveal(),
             Intent::StageIntegration(id) => match self.panes.get(&id).and_then(|pane| crate::backend::shell_integration(&pane.session.nonce)) {
                 Some(script) => {
@@ -1177,6 +1188,11 @@ impl App {
         }
     }
 
+    pub fn open_ros(&mut self) {
+        let host = self.focused().filter(|pane| pane.session.kind == Kind::Ssh && self.remotes.get(pane.id()).is_some_and(|remote| !remote.is_independent())).map(|pane| pane.id().to_string());
+        self.ros_window.open_for(host);
+    }
+
     pub fn open_processes(&mut self) {
         let host = self.focused().filter(|pane| pane.session.kind == Kind::Ssh && self.remotes.get(pane.id()).is_some_and(|remote| !remote.is_independent())).map(|pane| pane.id().to_string());
         self.processes.open_for(host);
@@ -1315,6 +1331,9 @@ impl eframe::App for App {
         dialogs::show(self, &ctx, &mut intents);
         palette::show(self, &ctx, &mut intents);
         let hosts: Vec<(String, String)> = self.panes.values().filter(|pane| self.remotes.get(pane.id()).is_some_and(|remote| !remote.is_independent())).map(|pane| (pane.id().to_string(), pane.title.clone())).collect();
+        let mut resource_host = None;
+        ros_window::show(&mut self.ros_window, &ctx, &self.ros, &hosts, |host| resource_host = Some(host));
+        if let Some(host) = resource_host { self.processes.open_for(host); }
         let monitors = self.monitors.clone();
         let mut started = None;
         process_window::show(&mut self.processes, &ctx, &self.remotes, &hosts, |host, target, label| {

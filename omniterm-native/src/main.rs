@@ -27,6 +27,7 @@ mod png;
 mod play;
 mod desktop_pointer;
 mod remote;
+mod ros;
 mod smoke;
 mod terminal;
 mod theme;

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSession } from "./sessions.js";
 import { runFiles } from "./files.js";
+import { runRos } from "./ros.js";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 const version = JSON.parse(
@@ -19,6 +20,7 @@ Usage: omniterm <command> [arguments...]
 Commands:
   session <action>   Control existing native desktop sessions (JSON API)
   files <action>     Operate existing SFTP pages and their transfer queues
+  ros <action>       Inspect ROS 2 hosts, graph, QoS and selected topic rates
   agent [args...]     Run Codex (all arguments are passed through)
   shell [args...]     Open your local shell, or pass arguments to it
   ssh [args...]       Run the system OpenSSH client
@@ -379,6 +381,7 @@ export async function main(argv, inputOptions = {}) {
   }
   try {
     if (command === "files") return await runFiles(rawArgs, { ...options, output, errorOutput });
+    if (command === "ros") return await runRos(rawArgs, { ...options, output, errorOutput });
     if (command === "session") return await runSession(rawArgs, { ...options, output, errorOutput });
     if (command === "doctor") {
       if (rawArgs.length) throw new Error("Usage: omniterm doctor");

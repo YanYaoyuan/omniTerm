@@ -43,6 +43,36 @@ async function fixture(t, handler = () => ({}), instance = "fixture-one") {
   return { descriptor, directory, calls, run };
 }
 
+test("ROS observations pin the terminal binding and poll one request", async t => {
+  const f = await fixture(t, method => method === "ros.sample" ? { requestId: "ros-fixed", operation: { status: "running" } } : { operation: { status: "completed" }, snapshot: { status: "ready", sample: { status: "completed", hz: 10 } } });
+  const binding = path.join(f.directory, "ros-target.json");
+  await writeFile(binding, JSON.stringify({ version: 1, kind: "terminal", instance: "fixture-one", terminal: "ssh-session-id", epoch: 4 }));
+  const result = await f.run(["sample", "--target", binding, "--topic", "/scan", "--seconds", "2", "--expected-hz", "10", "--request-id", "ros-fixed", "--wait-ms", "1000"], "ros");
+  assert.equal(result.code, 0);
+  const calls = f.calls.filter(c => c.method === "ros.sample");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].params, { terminal: "ssh-session-id", epoch: 4, requestId: "ros-fixed", config: { seconds: 2, topic: "/scan", expectedHz: 10 } });
+  assert.ok(f.calls.some(c => c.method === "ros.result"));
+});
+
+test("ROS rejects missing or mixed targets and malformed options before connecting", async t => {
+  const f = await fixture(t);
+  for (const args of [["inspect"], ["inspect", "ssh-session", "--local", "--epoch", "2"], ["inspect", "--local", "--topic", "/scan"], ["sample", "--local", "--topic", "/scan;id"], ["sample", "--local", "--topic", "/scan", "--seconds", "0"], ["inspect", "--local", "--domain", "233"], ["inspect", "--local", "--setup", "relative"]]) {
+    assert.equal((await f.run(args, "ros")).code, 1, args.join(" "));
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test("ROS unavailable environment and unsupported type are failures, running is pending", async t => {
+  let response = { operation: { status: "completed" }, snapshot: { status: "unavailable" } };
+  const f = await fixture(t, () => response);
+  assert.equal((await f.run(["inspect", "--local"], "ros")).code, 1);
+  response = { operation: { status: "completed" }, snapshot: { status: "ready", sample: { status: "unavailable" } } };
+  assert.equal((await f.run(["sample", "--local", "--topic", "/scan"], "ros")).code, 1);
+  response = { operation: { status: "running" } };
+  assert.equal((await f.run(["inspect", "--local", "--wait-ms", "0"], "ros")).code, 2);
+});
+
 test("native discovery follows platform data directory conventions", () => {
   assert.equal(discoveryDirectory({ OMNITERM_DATA_DIR: "/preview" }, "linux"), "/preview/automation");
   assert.equal(discoveryDirectory({ OMNITERM_DATA_DIR: "/preview", OMNITERM_AUTOMATION_DIR: "/bridge" }, "linux"), "/bridge");

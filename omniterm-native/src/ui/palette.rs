@@ -56,6 +56,7 @@ fn commands(app: &App) -> Vec<Command> {
         list.push(Command { keywords: "theme color 配色", ..command("主题", theme.name, icons::PALETTE, None, false, Intent::SetTheme(theme.id)) });
     }
     list.push(Command { keywords: "process monitor top ps system diagnostics cpu memory threads 进程 诊断 性能 内存 线程", ..command("工作区", "打开系统诊断", icons::CPU, None, false, Intent::OpenProcesses) });
+    list.push(Command { keywords: "ros ros2 robot robotics topic qos 机器人 雷达 相机 节点", ..command("机器人", "打开 ROS 2 工作台", icons::BROADCAST, None, false, Intent::OpenRos) });
     list.push(Command { keywords: "彩蛋 小猫 cat byte game snake easter eggs arcade 摸鱼 休息", ..command("彩蛋", "小憩一下 · BYTE 与数据包贪吃蛇", icons::TERMINAL_WINDOW, None, false, Intent::OpenPlayroom) });
     list.push(Command { keywords: "dock layout panel", ..command("外观", "重置面板布局", icons::SIDEBAR_SIMPLE, None, false, Intent::ResetDock) });
     list.push(command("设置", "打开终端设置", icons::GEAR_SIX, key(Action::Settings), false, Intent::Action(Action::Settings)));

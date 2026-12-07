@@ -4,6 +4,10 @@
 
 使用步骤和边界见 [CLI 指南](../../omniterm-cli/README.md)，可直接交给外部智能体的说明见 [omniterm-control skill](../../omniterm-cli/skills/omniterm-control/SKILL.md)。原生分发包同时携带 CLI 与 skill，Node.js 22+ 由使用者提供。
 
+## ROS 2 诊断扩展
+
+包含 ROS 工作台的原生构建提供 `ros hosts / inspect / sample / result`。复用终端 binding 的实例、sessionId 和 epoch；`--local` 明确选择本机。返回环境、节点/Topic、QoS、诊断和按需接收频率，详见 [ROS 工作台](design/ros2-workbench.md) 与 [CLI 指南](../../omniterm-cli/README.md)。接口命名空间为 `ros.*`，通过相同私有 token 认证，不代理任意 Host 方法。
+
 ## 本机协议 v1
 
 每个原生进程在用户数据目录的 `automation/` 下创建随机 UUID 命名的 JSON 文件，内容为 `protocol:1`、`instance`、`pid`、随机 loopback `port`、随机 `token`。同用户读取此文件即获得控制能力。Unix 权限为目录 0700、文件 0600；Windows 沿用用户 AppData ACL。不要把发现文件纳入日志或版本控制。
