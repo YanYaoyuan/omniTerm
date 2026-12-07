@@ -462,6 +462,16 @@ fn drag_divider(ui: &mut Ui, area: Rect, tab: u64, divider: Divider, intents: &m
     }
 }
 
+// egui treats Space/Enter on a focused clickable widget as a synthetic click.
+// Those keys belong to the PTY: requesting the same focus again interrupts IME
+// and makes Fcitx 4 reset to English. Only a real pointer gesture may focus it,
+// and an already focused pane must keep its existing input-method context.
+fn terminal_pointer_focus(response: &egui::Response) -> bool {
+    let pointer = response.clicked_by(PointerButton::Primary) || response.drag_started() || response.secondary_clicked();
+    if pointer && !response.has_focus() { response.request_focus(); }
+    pointer
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pane(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, focused: bool, many: bool, uploads: &Arc<Mutex<Vec<Upload>>>, intents: &mut Vec<Intent>, modal: bool) {
     let palette = style::palette(ui);
@@ -488,17 +498,14 @@ fn pane(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, focused: bool, many: b
     let modifiers = ui.input(|input| input.modifiers);
     // Programs that track the mouse get it, unless Shift is held to select instead.
     let reporting = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift && running;
-    if response.clicked() || response.drag_started() || response.secondary_clicked() {
-        if !focused {
-            intents.push(Intent::Focus(id.to_string()));
-        }
-        response.request_focus();
+    if terminal_pointer_focus(&response) && !focused {
+        intents.push(Intent::Focus(id.to_string()));
     }
     if reporting {
         mouse(app, ui, &response, id, mode, cell_at, modifiers);
     } else {
         let command = if app.mac { modifiers.mac_cmd } else { modifiers.ctrl };
-        if response.clicked() && command
+        if response.clicked_by(PointerButton::Primary) && command
             && let Some(position) = response.interact_pointer_pos()
         {
             let (column, row, _) = cell_at(position);
@@ -535,7 +542,7 @@ fn pane(app: &mut App, ui: &mut Ui, id: &str, rect: Rect, focused: bool, many: b
             } else if position.y > rect.bottom() {
                 terminal.scroll(-1);
             }
-        } else if response.clicked() {
+        } else if response.clicked_by(PointerButton::Primary) {
             terminal.clear_selection();
         }
         if response.drag_stopped() && app.selecting.as_deref() == Some(id) {
@@ -776,5 +783,51 @@ fn type_keys(app: &mut App, ui: &Ui) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod ime_tests {
+    use super::*;
+
+    fn draw(ctx: &egui::Context, events: Vec<Event>, initial_focus: bool) -> egui::FullOutput {
+        ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 240.0))), events, focused: true, ..Default::default() }, |ui| {
+            let id = Id::unique("ime-terminal");
+            if initial_focus { ui.memory_mut(|memory| memory.request_focus(id)); }
+            let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(380.0, 220.0));
+            let response = ui.interact(rect, id, Sense::click_and_drag());
+            terminal_pointer_focus(&response);
+            if response.has_focus() {
+                ui.ctx().output_mut(|output| output.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Terminal, rect, cursor_rect: Rect::from_min_size(rect.min, Vec2::new(1.0, 18.0)), should_interrupt_composition: false }));
+            }
+        })
+    }
+
+    #[test]
+    fn space_enter_and_repeats_preserve_the_terminal_ime_context() {
+        let ctx = egui::Context::default();
+        draw(&ctx, Vec::new(), true).drop_without_applying_deltas();
+        for key in [Key::Space, Key::Enter] {
+            for repeat in [false, true] {
+                let event = Event::Key { key, physical_key: Some(key), pressed: true, repeat, modifiers: Modifiers::NONE };
+                let output = draw(&ctx, vec![event], false);
+                let ime = output.platform_output.ime.as_ref().expect("terminal lost IME focus");
+                assert!(!ime.should_interrupt_composition, "{key:?}, repeat={repeat}: synthetic click reset IME");
+                output.drop_without_applying_deltas();
+                draw(&ctx, vec![Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers: Modifiers::NONE }], false).drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
+    fn pointer_still_focuses_a_terminal_after_another_widget() {
+        let ctx = egui::Context::default();
+        draw(&ctx, Vec::new(), true).drop_without_applying_deltas();
+        ctx.memory_mut(|memory| memory.request_focus(Id::unique("other-editor")));
+        let pos = Pos2::new(100.0, 100.0);
+        draw(&ctx, vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], false).drop_without_applying_deltas();
+        let output = draw(&ctx, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], false);
+        assert!(output.platform_output.ime.is_some(), "click did not restore terminal input");
+        output.drop_without_applying_deltas();
     }
 }
