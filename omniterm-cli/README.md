@@ -66,7 +66,7 @@ omniterm ros result scan-check-001 --instance INSTANCE_ID --wait-ms 30000
 omniterm ros inspect --local
 ```
 
-setup 路径属于目标主机，在独立 bash 中 source。未指定时选择继承的 ROS_DISTRO 标准环境或唯一安装的 `/opt/ros` 环境；overlay、多发行版需明确选择。终端临时 export、cwd、容器命名空间不继承，此版不自动进入容器。主机需有 bash/base64/Python 3 和兼容的 rclpy，不自动安装。`--domain` 可覆盖探针 Domain，省略则继承。
+setup 路径属于目标主机，在独立 bash 中 source。未指定时选择继承的 ROS_DISTRO 标准环境或唯一安装的 `/opt/ros` 环境；overlay、多发行版需明确选择。终端临时 export、cwd、容器命名空间不继承，此版不自动进入容器。主机需有 bash/base64/Python 3 和兼容的 rclpy，不自动安装。`--domain` 可覆盖探针 Domain，省略则继承。`--localhost-only` / `--network` 分别覆盖目标端 `ROS_LOCALHOST_ONLY=1/0`，不传则继承；它们与选本机的 `--local` 含义不同。页面可选择“继承发现范围 / 仅本机发现 / 网络发现”。
 
 图谱包含节点、Topic、端点 QoS、观察窗口的诊断和 WARN/ERROR 日志；`sample` 按需观察一个 Topic 2–10 秒，给出接收 Hz、带宽、间隔抖动。`--expected-hz` 使用已知基线，不作为通用默认。结果有截断标志；接收频率不等于发布端丢包率，不测量端到端延迟，不按节点名推测 PID。退出码 0 为完成且可用，1 失败/环境或类型不可用，2 仍运行。每实例最多两个并发探针、64 个保留请求；同 ID 同参数复用保留结果，不同参数拒绝。当前 API 不发布消息、写参数或调用控制服务。
 

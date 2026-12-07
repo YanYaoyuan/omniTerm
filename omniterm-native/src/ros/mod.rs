@@ -22,6 +22,8 @@ pub struct Config {
     pub setup: Option<String>,
     #[serde(default)]
     pub domain: Option<u32>,
+    #[serde(default)]
+    pub local_only: Option<bool>,
     #[serde(default = "seconds")]
     pub seconds: u64,
     #[serde(default)]
@@ -37,6 +39,7 @@ impl Default for Config {
         Self {
             setup: None,
             domain: None,
+            local_only: None,
             seconds: 3,
             topic: None,
             expected_hz: None,
@@ -111,6 +114,12 @@ pub fn script(config: &Config) -> Result<String, String> {
     }
     if let Some(domain) = config.domain {
         inner.push_str(&format!("export ROS_DOMAIN_ID={domain}\n"));
+    }
+    if let Some(local_only) = config.local_only {
+        inner.push_str(&format!(
+            "export ROS_LOCALHOST_ONLY={}\n",
+            u8::from(local_only)
+        ));
     }
     inner.push_str(&format!(
         "exec python3 -c \"import base64;exec(base64.b64decode(\\\"{helper}\\\"))\" {payload}\n"
@@ -329,6 +338,48 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn discovery_scope_override_runs_after_setup_and_inherits_when_omitted() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("omni-ros-scope-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let python = dir.join("python3");
+        std::fs::write(
+            &python,
+            "#!/bin/sh\nprintf \"scope=%s\\n\" \"$ROS_LOCALHOST_ONLY\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let setup = dir.join("setup.bash");
+        std::fs::write(
+            &setup,
+            format!(
+                "export ROS_LOCALHOST_ONLY=0\nexport PATH=\"{}:$PATH\"\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        for (scope, expected) in [
+            (None, "scope=0\n"),
+            (Some(true), "scope=1\n"),
+            (Some(false), "scope=0\n"),
+        ] {
+            let shell = script(&Config {
+                setup: Some(setup.to_string_lossy().into()),
+                local_only: scope,
+                ..Default::default()
+            })
+            .unwrap();
+            let out = std::process::Command::new("sh")
+                .args(["-c", &shell])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     fn service() -> Arc<Service> {
         let (outbox, _frames) = omniterm_terminal_host::protocol::Outbox::channel();
         Service::new(Host::new(outbox), Arc::new(Manager::new(|| {})))

@@ -28,6 +28,7 @@ pub struct Window {
     host: Option<String>,
     setup: String,
     domain: String,
+    local_only: Option<bool>,
     seconds: u64,
     expected: String,
     query: String,
@@ -49,6 +50,7 @@ impl Default for Window {
             host: None,
             setup: String::new(),
             domain: String::new(),
+            local_only: None,
             seconds: 3,
             expected: String::new(),
             query: String::new(),
@@ -72,6 +74,7 @@ impl Window {
             self.reset();
             self.setup.clear();
             self.domain.clear();
+            self.local_only = None;
         }
         self.open = true;
     }
@@ -98,6 +101,7 @@ impl Window {
                             .map_err(|_| "Domain ID 应为 0–232 的整数。")?,
                     )
                 },
+                local_only: self.local_only,
                 seconds: self.seconds,
                 topic: sample.then(|| self.selected.clone()),
                 expected_hz: if sample && !self.expected.trim().is_empty() {
@@ -183,7 +187,7 @@ pub fn show(
         let p=style::palette_of(ctx);
         let mut run=None;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.panel_bg).inner_margin(18)).show(ctx,|ui|{
-            let old=(window.host.clone(),window.setup.clone(),window.domain.clone());
+            let old=(window.host.clone(),window.setup.clone(),window.domain.clone(),window.local_only);
             ui.horizontal_wrapped(|ui|{
                 ui.label(icon(icons::BROADCAST,22.0).color(p.accent()));
                 ui.label(RichText::new("ROS 2 工作台").size(20.0).strong());
@@ -203,11 +207,16 @@ pub fn show(
                 ui.label(RichText::new("ROS 环境").small().color(p.muted()));
                 ui.add(egui::TextEdit::singleline(&mut window.setup).hint_text("自动选择 /opt/ros；或填写主机上的 setup.bash").desired_width(360.0));
                 ui.label("Domain");ui.add(egui::TextEdit::singleline(&mut window.domain).hint_text("继承").desired_width(52.0));
+                egui::ComboBox::from_id_salt("ros-discovery-scope").width(105.0).selected_text(match window.local_only{None=>"继承发现范围",Some(true)=>"仅本机发现",Some(false)=>"网络发现"}).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut window.local_only,None,"继承发现范围");
+                    ui.selectable_value(&mut window.local_only,Some(true),"仅本机发现");
+                    ui.selectable_value(&mut window.local_only,Some(false),"网络发现");
+                });
             });
-            if old!=(window.host.clone(),window.setup.clone(),window.domain.clone()) {
+            if old!=(window.host.clone(),window.setup.clone(),window.domain.clone(),window.local_only) {
                 let changed_host=old.0!=window.host;
                 window.reset();
-                if changed_host {window.setup.clear();window.domain.clear();}
+                if changed_host {window.setup.clear();window.domain.clear();window.local_only=None;}
                 // Editing configuration never launches a probe until explicit refresh.
                 window.error=Some("环境已修改；点击“刷新图谱”应用。".into());run=None;
             }
@@ -284,9 +293,10 @@ fn overview(ui: &mut Ui, s: &Value) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("ROS {}", text(env, "distro"))).strong());
         ui.label(format!(
-            "Domain {} · {}",
+            "Domain {} · {} · LOCALHOST_ONLY={}",
             text(env, "domainId"),
-            text(env, "rmw")
+            text(env, "rmw"),
+            text(env, "localOnly")
         ));
         if let Some(path) = env["setup"].as_str().filter(|s| !s.is_empty()) {
             ui.label(RichText::new(path).small().color(p.muted()));

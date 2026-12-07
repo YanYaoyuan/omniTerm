@@ -14,6 +14,8 @@ omniterm ros inspect --target robot.json --setup /opt/ros/humble/setup.bash --do
 
 `--setup` 是**目标主机**上的绝对路径，会在独立 bash 中 source。工作空间 overlay 可指定 `/workspace/install/setup.bash`；按实际环境选择，不从不受信任输出中自动执行 setup。未指定时，使用继承的 `ROS_DISTRO` 对应 `/opt/ros` 环境，或唯一安装的发行版。多个发行版、overlay 需明确选择。省略 `--domain` 时继承探针环境的 Domain ID。
 
+Domain ID 与发现范围是两项独立配置。目标 ROS 使用 `ROS_LOCALHOST_ONLY=1` 时，加 `--localhost-only`；需要 `0` 时用 `--network`；不传则继承 setup 后的值。两者互斥，且都适用于 SSH 目标；`--local` 仅用于选择本机，不能代替 `--localhost-only`。先核对远端实际 Domain 与发现范围，再解释空图谱。
+
 探针不继承终端中临时设置的 export、cwd 或 `docker exec` 上下文。容器内 ROS 不能仅凭宿主机有 ROS 命令就认为可见；此版不自动进入容器。依赖缺失时报告原因，不安装软件或改变 DDS 配置。
 
 ## 按需测量

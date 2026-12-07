@@ -73,6 +73,18 @@ test("ROS unavailable environment and unsupported type are failures, running is 
   assert.equal((await f.run(["inspect", "--local", "--wait-ms", "0"], "ros")).code, 2);
 });
 
+test("ROS discovery scope is independent of SSH/local selection and mutually exclusive", async t => {
+  const f = await fixture(t, (_method, params) => ({ operation: { status: "completed" }, snapshot: { status: "ready" }, config: params.config }));
+  for (const [flag, value] of [["--localhost-only", true], ["--network", false]]) {
+    const result = await f.run(["inspect", "ssh-target", "--epoch", "3", flag], "ros");
+    assert.equal(result.code, 0);
+    assert.equal(result.value.config.localOnly, value);
+  }
+  const count = f.calls.length;
+  assert.equal((await f.run(["inspect", "--local", "--localhost-only", "--network"], "ros")).code, 1);
+  assert.equal(f.calls.length, count);
+});
+
 test("native discovery follows platform data directory conventions", () => {
   assert.equal(discoveryDirectory({ OMNITERM_DATA_DIR: "/preview" }, "linux"), "/preview/automation");
   assert.equal(discoveryDirectory({ OMNITERM_DATA_DIR: "/preview", OMNITERM_AUTOMATION_DIR: "/bridge" }, "linux"), "/bridge");

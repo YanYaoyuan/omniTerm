@@ -19,6 +19,8 @@ immediately). Poll result after a timeout. Exit 0 ready, 1 failed/unavailable, 2
 Observation is bounded: 2–10s per selected topic; graph discovery takes ~1.5s.
 Setup paths refer to the selected HOST; its setup.bash executes in a separate bash.
 Without --setup, reuse ROS_DISTRO's /opt setup or the only installed /opt/ros setup.
+Use --localhost-only for ROS_LOCALHOST_ONLY=1, --network for 0; omit to inherit.
+This affects discovery on the target host, independently of local/SSH selection.
 Multiple distributions/overlays require an explicit setup; active terminal exports,
 container environments and working directory are not inherited from terminal input.
 No package installation, publishing, parameter changes or control-service calls.
@@ -29,12 +31,12 @@ export async function runRos(args, { env = process.env, platform = process.platf
   let selected, requestId;
   try {
     if (!args.length || args[0] === "-h") { output(rosHelp); return 0; }
-    const { positional, options } = parseOptions(args, ["instance", "target", "epoch", "setup", "domain", "topic", "seconds", "expected-hz", "request-id", "wait-ms"], ["local"]);
+    const { positional, options } = parseOptions(args, ["instance", "target", "epoch", "setup", "domain", "topic", "seconds", "expected-hz", "request-id", "wait-ms"], ["local", "localhost-only", "network"]);
     if (options.help) { output(rosHelp); return 0; }
     const [action, id, ...extra] = positional;
     if (!["hosts", "inspect", "sample", "result"].includes(action)) throw new Error(`Unknown ros action: ${action}`);
     const probing = ["inspect", "sample"].includes(action);
-    const allowed = probing ? ["instance", "target", "local", "epoch", "setup", "domain", "request-id", "wait-ms", ...(action === "sample" ? ["topic", "seconds", "expected-hz"] : [])] : action === "result" ? ["instance", "wait-ms"] : ["instance"];
+    const allowed = probing ? ["instance", "target", "local", "epoch", "setup", "domain", "localhost-only", "network", "request-id", "wait-ms", ...(action === "sample" ? ["topic", "seconds", "expected-hz"] : [])] : action === "result" ? ["instance", "wait-ms"] : ["instance"];
     for (const key of Object.keys(options)) if (!allowed.includes(key)) throw new Error(`--${key} is not valid for ros ${action}`);
     if (extra.length || action === "hosts" && id !== undefined || action === "result" && !id) throw new Error("Invalid ROS arguments; see ros --help");
     const target = await loadTarget(options.target, "terminal");
@@ -52,6 +54,9 @@ export async function runRos(args, { env = process.env, platform = process.platf
       const seconds = integer(options, "seconds", 3, 10);
       if (seconds < 2) throw new Error("--seconds must be 2–10");
       const config = { seconds };
+      if (options["localhost-only"] && options.network) throw new Error("Choose --localhost-only OR --network, not both");
+      if (options["localhost-only"]) config.localOnly = true;
+      if (options.network) config.localOnly = false;
       if (options.setup !== undefined) {
         if (!options.setup.startsWith("/") || options.setup.includes("\0")) throw new Error("--setup must be an absolute POSIX path on the selected host");
         config.setup = options.setup;
